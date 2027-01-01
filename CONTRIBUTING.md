@@ -11,4 +11,4 @@ For code:
 5. Say when an AI tool wrote a significant part: `Assisted-by: NAME (COMPANY)` in the commit. You're the author and answer for it.
 6. Sign off your commits (`git commit -s`).
 
-The suite's AI policy (AI-POLICY.md) will be added here when Dennis Godowsky has approved its wording for all repositories.
+How AI is used in the suite, and the rules for it: [AI-POLICY.md](AI-POLICY.md).

@@ -4,7 +4,7 @@
 2. Add `## X.Y.Z (date)` to [CHANGELOG.md](../CHANGELOG.md), correct [TESTING.md](TESTING.md), commit and push.
 3. `scripts/tag-release.sh`
 
-GitHub then runs the tests, builds and signs the APK, and publishes it with checksums. The notes are the CHANGELOG entry.
+GitHub then runs the tests, builds and signs the APK, and publishes it with checksums. The notes are the CHANGELOG entry, and below it how the release was made: the commit, where it was built and which checks passed there, and the first paragraph of [TESTING.md](TESTING.md), which has to say plainly what nobody has tried yet.
 
 ## The key
 

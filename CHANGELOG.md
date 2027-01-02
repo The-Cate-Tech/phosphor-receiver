@@ -13,7 +13,7 @@ Needs Phosphor Remote 0.2.0 on the PC for the terminal. The screen works with 0.
 - Pairing tells whether the PC gave a terminal, and why not if it didn't
 - A PC that doesn't share its screen now says so, and no longer "unknown device"
 - Less delay on phones whose video decoders have a low-latency mode
-- For builders: a test that fails on a computer's own name anywhere in the repository; `scripts/test-with-pc.sh` starts an SSH server of its own; `scripts/set-signing-key.sh` wants the key's path and says why it stops
+- For builders: a test that fails on a computer's own name anywhere in the repository; `scripts/test-with-pc.sh` starts an SSH server of its own; `scripts/set-signing-key.sh` wants the key's path and says why it stops; a release's notes say how it was made and what wasn't tested
 
 ## 0.1.0 (2027-01-01)
 

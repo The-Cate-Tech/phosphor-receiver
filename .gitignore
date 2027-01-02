@@ -10,3 +10,4 @@ dist/
 notes.md
 # Paparazzi writes here; the copies the README shows are in docs/screenshots
 app/src/test/snapshots/
+__pycache__/

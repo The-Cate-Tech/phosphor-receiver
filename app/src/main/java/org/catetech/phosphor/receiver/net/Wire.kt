@@ -70,7 +70,7 @@ object Wire {
     @SerialName("busy") BUSY("Another device is connected to this PC."),
     @SerialName("denied") DENIED("Nobody said yes at the PC."),
     @SerialName("version") VERSION("Phosphor Remote on the PC and this app don't understand each other. Update both."),
-    @SerialName("stopped") STOPPED("Sharing was stopped at the PC."),
+    @SerialName("stopped") STOPPED("The PC's screen isn't shared right now. On the PC, open Phosphor Remote and switch on \u201cShare this PC's screen\u201d. A terminal works without it."),
 }
 @Serializable data class Screen(val w: Int, val h: Int)
 
@@ -81,7 +81,9 @@ sealed class Msg {
     // from the phone
     @Serializable @SerialName("hello")
     data class Hello(val v: Int, val name: String, val codecs: List<Codec>, val max: List<Int>,
-                     val quality: Quality, val proof: String? = null) : Msg()
+                     val quality: Quality, val proof: String? = null,
+                     /** Only when pairing: this phone's public SSH key, to get a terminal too */
+                     val ssh: String? = null) : Msg()
     @Serializable @SerialName("move") data class Move(val x: Float, val y: Float) : Msg()
     @Serializable @SerialName("button") data class Button(val b: MouseButton, val down: Boolean) : Msg()
     @Serializable @SerialName("wheel") data class Wheel(val dx: Int, val dy: Int) : Msg()
@@ -98,7 +100,10 @@ sealed class Msg {
     @Serializable @SerialName("lock") data object Lock : Msg()
 
     // from the PC
-    @Serializable @SerialName("paired") data class Paired(val proof: String) : Msg()
+    @Serializable @SerialName("paired")
+    data class Paired(val proof: String, val name: String? = null, val term: org.catetech.phosphor.receiver.data.TermInfo? = null,
+                      /** It asked for a terminal and doesn't get one: why, for the person */
+                      @SerialName("term_no") val termNo: String? = null) : Msg()
     @Serializable @SerialName("welcome")
     data class Welcome(val v: Int, val name: String, val control: Boolean, val clipboard: Boolean) : Msg()
     @Serializable @SerialName("no") data class No(val why: Why) : Msg()
@@ -115,6 +120,11 @@ sealed class Msg {
     @Serializable @SerialName("bye") data object Bye : Msg()
     @Serializable @SerialName("_other") data object Other : Msg()
 }
+
+/** A sentence from the PC: no tricks with writing direction, not endless. */
+fun plain(s: String, most: Int = 300): String = s.map { if (it.isWhitespace()) ' ' else it }
+    .filter { !it.isISOControl() && it !in '\u200b'..'\u200f' && it !in '\u202a'..'\u202e' && it !in '\u2060'..'\u2069' && it != '\ufeff' }
+    .joinToString("").take(most).trim()
 
 /** A name from the PC: one line, no tricks with writing direction, not endless. */
 fun tame(s: String): String = s.map { if (it.isWhitespace()) ' ' else it }

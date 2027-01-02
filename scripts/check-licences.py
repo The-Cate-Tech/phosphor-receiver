@@ -15,7 +15,8 @@ KNOWN = {  # a Gradle dependency -> the words its line in NOTICES.md must have
     "androidx.lifecycle": "AndroidX", "org.jetbrains.kotlinx:kotlinx-coroutines": "kotlinx.coroutines",
     "org.jetbrains.kotlinx:kotlinx-serialization": "kotlinx.serialization",
     "com.google.zxing:core": "ZXing core", "com.journeyapps:zxing-android-embedded": "zxing-android-embedded",
-    "androidx.window": "AndroidX",
+    "androidx.window": "AndroidX", "androidx.biometric": "AndroidX",
+    "com.github.mwiede:jsch": "JSch",
 }
 errors = []
 notices = (LIC / "NOTICES.md").read_text()
@@ -32,6 +33,9 @@ inside = notices.split("## What's inside")[1]
 for name in set(re.findall(r"(?<![\w./-])([\w./-]+\.(?:txt|md)|[\w./-]+/LICENSE)\b", inside)):
     if not (LIC / name).exists():
         errors.append(f"NOTICES.md names {name}, which isn't there")
+# Source that was copied in, not a Gradle dependency: it has to be named too.
+if (ROOT / "app/src/main/java/com/termux").exists() and "Termux" not in notices:
+    errors.append("app/src/main/java/com/termux: no line in NOTICES.md")
 if errors:
     sys.exit("licence check failed:\n  " + "\n  ".join(errors))
 print("licences: every library is listed, every named file is there")

@@ -90,6 +90,22 @@ object Tailnet {
         return if (p != null && p in 1..65535) s.substringBeforeLast(':').trim('[', ']') to p else s.trim('[', ']') to Wire.PORT
     }
 
+    /** For tests: an address that may be used although it isn't Tailscale's. */
+    internal var alsoAllowed: InetAddress? = null
+
+    /** Where a PC is, among the addresses this app connects to at all. */
+    fun find(host: String, lan: Boolean): List<InetAddress> {
+        alsoAllowed?.takeIf { it.hostAddress == host }?.let { return listOf(it) }
+        val all = try {
+            InetAddress.getAllByName(host).toList()
+        } catch (_: java.io.IOException) {
+            throw Trouble("There's no PC called \u201c$host\u201d on Tailscale. Is Tailscale on, here and there?")
+        }
+        return all.filter { allowed(it, lan) }.ifEmpty {
+            throw Trouble("\u201c$host\u201d isn't on Tailscale. This app connects nowhere else, unless you allow your home network in Settings.")
+        }
+    }
+
     fun isOn(): Boolean = runCatching {
         java.net.NetworkInterface.getNetworkInterfaces().asSequence().filter { it.isUp }.flatMap { it.inetAddresses.asSequence() }.any { has(it) }
     }.getOrDefault(true)

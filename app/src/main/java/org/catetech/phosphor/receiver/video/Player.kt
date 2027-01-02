@@ -115,6 +115,11 @@ class Player(private val shown: (Long) -> Unit, private val needFresh: () -> Uni
             if (Build.VERSION.SDK_INT >= 30 && m.codecInfo.getCapabilitiesForType(mime).isFeatureSupported(FEATURE_LowLatency)) {
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             }
+            // Some decoders keep a few pictures to themselves before they show the first, which
+            // is lag, and was a standstill after every pause until Remote 0.2.0 learned to see
+            // it. These are the chip makers' own switches for "show it at once"; a decoder that
+            // doesn't know one ignores it.
+            for ((k, v) in LOW_LATENCY) f.setInteger(k, v)
             m.configure(f, s, null, 0)
             m.start()
             asked = 0
@@ -162,6 +167,14 @@ class Player(private val shown: (Long) -> Unit, private val needFresh: () -> Uni
     }
 
     companion object {
+        /** Qualcomm, Samsung Exynos, HiSilicon, MediaTek and Amlogic, in that order. */
+        private val LOW_LATENCY = listOf(
+            "vendor.qti-ext-dec-low-latency.enable" to 1, "vendor.qti-ext-dec-picture-order.enable" to 1,
+            "vendor.rtc-ext-dec-low-latency.enable" to 1,
+            "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" to 1, "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy" to -1,
+            "vdec-lowlatency" to 1, "vendor.low-latency.enable" to 1,
+        )
+
         private fun mime(c: Codec) = when (c) {
             Codec.H264 -> MediaFormat.MIMETYPE_VIDEO_AVC
             Codec.VP8 -> MediaFormat.MIMETYPE_VIDEO_VP8

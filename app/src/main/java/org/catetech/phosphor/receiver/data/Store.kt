@@ -13,6 +13,7 @@ import kotlinx.serialization.json.Json
 import org.catetech.phosphor.receiver.net.Identity
 import org.catetech.phosphor.receiver.net.Quality
 import org.catetech.phosphor.receiver.net.tame
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -20,8 +21,19 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import javax.security.auth.x500.X500Principal
 
+/** How to open a terminal on a PC, as the PC said when it was paired: the account, the SSH
+ *  server's port, and the PC's own SSH keys. No others are accepted afterwards. */
 @Serializable
-data class Pc(val key: String, val name: String, val host: String, val port: Int)
+data class TermInfo(val user: String, val port: Int, val keys: List<String>, val tmux: Boolean = false) {
+    /** Only what can be what it says it is. The PC is trusted, but a damaged answer isn't used. */
+    fun checked(): TermInfo? = takeIf {
+        Regex("[A-Za-z_][A-Za-z0-9_.-]{0,63}\\$?").matches(user) && port in 1..65535 && keys.size in 1..8 &&
+            keys.all { k -> k.length <= 2048 && Regex("[a-z0-9@.-]+ [A-Za-z0-9+/=]+").matches(k) }
+    }
+}
+
+@Serializable
+data class Pc(val key: String, val name: String, val host: String, val port: Int, val term: TermInfo? = null)
 
 @Serializable
 data class Prefs(
@@ -37,6 +49,15 @@ data class Prefs(
     val lan: Boolean = false,
     /** Android shows no picture of the app and allows no screenshots of it. */
     val secret: Boolean = false,
+    /** Minutes until this phone's unlock is asked for again before a PC is opened.
+     *  0: every time. Below 0: never. */
+    val lock: Int = 5,
+    /** The terminal's letters, in sp */
+    val font: Int = 13,
+    /** Which tmux session the terminal opens or comes back to */
+    val tmux: String = "main",
+    /** A finger scrolls back in tmux (its mouse mode, for that session) */
+    val tmuxMouse: Boolean = true,
 )
 
 /** Everything this app remembers: the PCs it's paired with (no secrets: their public keys'
@@ -61,6 +82,27 @@ class Store(private val ctx: Context) {
 
     companion object {
         private const val ALIAS = "phosphor-receiver"
+        private const val SSH = "phosphor-receiver-ssh"
+
+        /** This phone's key for terminals, a second one of its own. Its public half goes to a
+         *  PC when pairing, into that account's authorized_keys; the private half never leaves
+         *  Android's key store. Slow the first time; not on the main thread. */
+        @Synchronized
+        fun sshKey(): KeyPair {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (!ks.containsAlias(SSH)) {
+                KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                    initialize(
+                        KeyGenParameterSpec.Builder(SSH, KeyProperties.PURPOSE_SIGN)
+                            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                            .setDigests(KeyProperties.DIGEST_SHA256)
+                            .setCertificateSubject(X500Principal("CN=Phosphor Receiver terminal"))
+                            .build(),
+                    )
+                }.generateKeyPair()
+            }
+            return KeyPair(ks.getCertificate(SSH).publicKey, ks.getKey(SSH, null) as PrivateKey)
+        }
 
         /** This phone's key, made once inside Android's Keystore. It can sign, and can't be
          *  read out by anyone, this app included. Slow the first time; not on the main thread. */

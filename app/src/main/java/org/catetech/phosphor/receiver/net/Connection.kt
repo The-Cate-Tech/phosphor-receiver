@@ -133,23 +133,13 @@ class Connection private constructor(private val s: SSLSocket, val pc: Fp) {
         runCatching { s.close() }
     }
 
+    /** What pairing brought: which PC it is, what it calls itself, and the way to a terminal
+     *  there if one was asked for and given. */
+    class Paired(val pc: Fp, val name: String?, val term: org.catetech.phosphor.receiver.data.TermInfo?, val termNo: String?)
+
     companion object {
-        private fun find(host: String, lan: Boolean): List<InetAddress> {
-            val all = try {
-                InetAddress.getAllByName(host).toList()
-            } catch (_: IOException) {
-                throw Trouble("There's no PC called \u201c$host\u201d on Tailscale. Is Tailscale on, here and there?")
-            }
-            return all.filter { Tailnet.allowed(it, lan) }.ifEmpty {
-                throw Trouble("\u201c$host\u201d isn't on Tailscale. This app connects nowhere else, unless you allow your home network in Settings.")
-            }
-        }
-
-        /** For tests: an address that may be used although it isn't Tailscale's. */
-        internal var alsoAllowed: InetAddress? = null
-
         private fun dial(me: Identity, host: String, port: Int, lan: Boolean, key: Fp?): Connection {
-            val to = alsoAllowed?.takeIf { it.hostAddress == host }?.let { listOf(it) } ?: find(host, lan)
+            val to = Tailnet.find(host, lan)
             var last: IOException? = null
             for (a in to) {
                 val raw = Socket()
@@ -186,18 +176,22 @@ class Connection private constructor(private val s: SSLSocket, val pc: Fp) {
                     throw e
                 }
             }
-            throw Trouble("The PC doesn't answer. Is it on and awake? Is Tailscale on for both? Is sharing on in Phosphor Remote, and does the PC's firewall let it through? (${last?.message})")
+            throw Trouble("The PC doesn't answer. Is it on and awake? Is Tailscale on for both? On the PC, Phosphor Remote shows whether everything is set up: the screen must be shared there, or a pairing code must be showing. (${last?.message})")
         }
 
-        /** Pair once. Gives the PC's key, which is all that's needed from then on. */
-        fun pair(me: Identity, name: String, host: String, port: Int, lan: Boolean, code: String, key: Fp?): Fp {
+        /** Pair once. Gives the PC's key, which is all that's needed for the screen from then
+         *  on. With [ssh], this phone's public SSH key, it asks for a terminal too. */
+        fun pair(me: Identity, name: String, host: String, port: Int, lan: Boolean, code: String, key: Fp?, ssh: String? = null): Paired {
             val c = dial(me, host, port, lan, key)
             try {
-                c.write(Msg.Hello(Wire.VERSION, name, listOf(Codec.VP8), listOf(1920, 1920), Quality.BALANCED, Pair.mine(code, me.fp, c.pc)))
+                c.write(Msg.Hello(Wire.VERSION, name, listOf(Codec.VP8), listOf(1920, 1920), Quality.BALANCED, Pair.mine(code, me.fp, c.pc), ssh))
                 val p = Wire.read(c.input)
                 val m = if (p.kind == Wire.CONTROL) Wire.parse(p.data) else Msg.Other
                 return when {
-                    m is Msg.Paired && Pair.theirsFits(code, me.fp, c.pc, m.proof) -> c.pc
+                    // Without this, anyone who answers at that address could take the PC's place,
+                    // and hand over SSH keys of their own.
+                    m is Msg.Paired && Pair.theirsFits(code, me.fp, c.pc, m.proof) ->
+                        Paired(c.pc, m.name?.let(::tame), m.term?.checked(), m.termNo?.let { plain(it) })
                     m is Msg.Paired -> throw Trouble("The PC couldn't prove that it knows the code. Somebody may be in between. Nothing was saved.")
                     m is Msg.No -> throw Trouble(m.why.text)
                     else -> throw Trouble("The PC answered something else.")

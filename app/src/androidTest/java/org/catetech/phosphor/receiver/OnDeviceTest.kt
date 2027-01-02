@@ -17,6 +17,11 @@ import org.catetech.phosphor.receiver.data.Pc
 import org.catetech.phosphor.receiver.data.Store
 import org.catetech.phosphor.receiver.net.Connection
 import org.catetech.phosphor.receiver.net.PairLink
+import org.catetech.phosphor.receiver.net.Tailnet
+import org.catetech.phosphor.receiver.term.ShellPhase
+import org.catetech.phosphor.receiver.term.SshWire
+import org.catetech.phosphor.receiver.term.TermView
+import java.security.interfaces.ECPublicKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -40,15 +45,61 @@ class OnDeviceTest {
         }
     }
     private fun find(v: View): TextureView? = v as? TextureView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+    private fun term(v: View): TermView? = v as? TermView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { term(g.getChildAt(it)) } }
+
+    /** A terminal on the PC, with the key from this device's Keystore and Android's own
+     *  cryptography: opened in the real screen, typed into with real keys, left and found again. */
+    private fun terminal(pc: Pc) {
+        val i = InstrumentationRegistry.getInstrumentation()
+        ActivityScenario.launch(MainActivity::class.java).use { a ->
+            lateinit var m: Model
+            a.onActivity {
+                m = ViewModelProvider(it)[Model::class.java]
+                m.change(m.prefs.copy(lock = -1, tmux = "receiver-device-test"))
+                m.terminal(pc)
+            }
+            var said = ""
+            fun shows(): String { var t = ""; a.onActivity { t = m.shell?.text().orEmpty(); said = "${m.shell?.phase}" }; return t }
+            try {
+                wait("a live terminal") { shows(); said == "Live" }
+            } catch (e: AssertionError) {
+                throw AssertionError("${e.message}; it says $said")
+            }
+            wait("the terminal's view") { var v: TermView? = null; a.onActivity { v = term(it.window.decorView) }; v != null }
+            a.onActivity { term(it.window.decorView)!!.requestFocus() }
+            Thread.sleep(1500)
+            i.sendStringSync("echo it-is-\$((6*7))")
+            i.sendKeySync(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+            i.sendKeySync(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            wait("what the command printed") { shows().contains("it-is-42") }
+            i.uiAutomation.takeScreenshot()?.let { s -> File(i.targetContext.filesDir, "terminal.png").outputStream().use { s.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            if (pc.term?.tmux == true) {
+                // Away and back: it hangs up, and tmux on the PC has kept everything.
+                a.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                a.onActivity { assertEquals(null, m.shell) }
+                a.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                wait("the same terminal after coming back") { shows().contains("it-is-42") && said == "Live" }
+                a.onActivity { m.shell?.send("tmux kill-session -t receiver-device-test\r") }
+                wait("the end of the test's own tmux session") { shows(); said.startsWith("Ended") }
+            }
+            a.onActivity { m.closeTerminal(); m.change(m.prefs.copy(lock = 5, tmux = "main")) }
+        }
+    }
 
     @Test fun a_whole_visit() {
         val l = PairLink.read(args.getString("link") ?: "").also { assumeTrue("no PC to test with", it != null) }!!
-        Connection.alsoAllowed = InetAddress.getByName(l.address)
+        Tailnet.alsoAllowed = InetAddress.getByName(l.address)
         val me = Store.identity()
         assertEquals("the same key every time", me.fp, Store.identity().fp)
         assertEquals("AndroidKeyStore doesn't hand the key out", null, me.key.encoded)
-        val key = Connection.pair(me, "Device test", l.address, l.port, false, l.code, l.key)
+        // The key for terminals is another one, and stays in the Keystore just the same.
+        val ssh = Store.sshKey()
+        assertEquals(null, ssh.private.encoded)
+        assertEquals(SshWire.line(ssh.public as ECPublicKey), SshWire.line(Store.sshKey().public as ECPublicKey))
+        val paired = Connection.pair(me, "Device test", l.address, l.port, false, l.code, l.key, SshWire.line(ssh.public as ECPublicKey))
+        val key = paired.pc
         assertEquals(l.key, key)
+        if (args.getString("terminal") == "yes") terminal(Pc(key.hex, "Pretend PC", l.address, l.port, paired.term.also { assertTrue("no terminal: ${paired.termNo}", it != null) }))
         ActivityScenario.launch(MainActivity::class.java).use { a ->
             lateinit var m: Model
             a.onActivity { m = ViewModelProvider(it)[Model::class.java]; m.open(Pc(key.hex, "Pretend PC", l.address, l.port)) }

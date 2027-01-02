@@ -3,15 +3,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- only to reach your own PCs over Tailscale; nothing else is ever contacted -->
+    <!-- only to reach your own PCs over Tailscale; nothing else is ever contacted.
+         Asking for this phone's unlock before a PC is opened adds USE_BIOMETRIC by itself
+         (from androidx.biometric); the app never sees a fingerprint, only yes or no. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- only while scanning the pairing code -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
-    <!-- to offer opening Tailscale when it's off -->
-    <queries><package android:name="com.tailscale.ipn" /></queries>
+    <!-- to offer opening Tailscale when it's off, and Steam Link for games -->
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+        <package android:name="com.valvesoftware.steamlink" />
+    </queries>
 
     <application
         android:name=".ReceiverApp"

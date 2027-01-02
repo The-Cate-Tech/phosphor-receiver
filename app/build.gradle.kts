@@ -31,8 +31,8 @@ android {
         applicationId = "org.catetech.phosphor.receiver"
         minSdk = 29
         targetSdk = 35
-        versionCode = 100  // only ever goes up: Android refuses an update with a lower one
-        versionName = "0.1.0"
+        versionCode = 200  // only ever goes up: Android refuses an update with a lower one
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -69,7 +69,9 @@ android {
         includeInApk = false
         includeInBundle = false
     }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    // JSch's licences travel in assets/licenses with everybody else's; its jar's own copies
+    // and its build's leftovers would only be there twice.
+    packaging { resources.excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/LICENSE*.txt", "/META-INF/versions/**", "/META-INF/proguard/**") }
 }
 
 dependencies {
@@ -88,6 +90,11 @@ dependencies {
     // QR codes: ZXing (Apache-2.0); no Google Play services, works on GrapheneOS
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.google.zxing:core:3.5.3")
+    // The terminal's SSH connection: JSch, the maintained one (BSD). Pure Java, no native code.
+    // What draws the terminal is Termux's, as source in app/src/main/java/com/termux.
+    implementation("com.github.mwiede:jsch:2.28.10")
+    // This phone's own unlock (fingerprint, face or PIN) before a PC is opened
+    implementation("androidx.biometric:biometric:1.1.0")
 
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")

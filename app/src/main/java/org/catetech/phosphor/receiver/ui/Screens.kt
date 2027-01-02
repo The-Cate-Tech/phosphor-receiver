@@ -31,6 +31,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -72,13 +74,28 @@ import kotlin.math.roundToInt
 const val HOME_PAGE = "https://github.com/The-Cate-Tech/phosphor-receiver"
 const val REMOTE_PAGE = "https://github.com/The-Cate-Tech/phosphor-remote"
 
+/** What the window is showing: nothing of a PC, a PC's screen, or a terminal. */
+enum class Showing { PAGES, SCREEN, TERMINAL }
+
 @Composable
-fun App(m: Model, fold: Pair<Int, Int>?, immersed: (Boolean) -> Unit) {
+fun App(m: Model, fold: Pair<Int, Int>?, showing: (Showing) -> Unit, unlock: (String, () -> Unit) -> Unit) {
     var page by rememberSaveable { mutableStateOf("home") }
     val s = m.session
-    LaunchedEffect(s != null, m.prefs.secret) { immersed(s != null) }
+    val t = m.shell
+    LaunchedEffect(s != null, t != null, m.prefs.secret) { showing(if (s != null) Showing.SCREEN else if (t != null) Showing.TERMINAL else Showing.PAGES) }
+    LaunchedEffect(m.pairedCount) { if (m.pairedCount > 0) page = "home" }
+    if (m.covered) {
+        Box(Modifier.fillMaxSize().background(Modern.bg), contentAlignment = Alignment.Center) { Text("Locked", color = Modern.dim, fontSize = 15.sp) }
+        return
+    }
     if (s != null) {
         androidx.compose.runtime.key(s) { RemoteScreen(s, m.prefs, fold, m::change, m::sendClipboard, onAgain = { m.open(s.pc) }, onClose = m::close) }
+        return
+    }
+    if (t != null) {
+        androidx.compose.runtime.key(t) {
+            TerminalScreen(t, m.prefs, fold, m::change, clipboard = m::clipboardText, copy = m::copyOut, say = m::say, onAgain = { m.terminal(t.pc) }, onClose = m::closeTerminal)
+        }
         return
     }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r -> r.contents?.let(m::pairByCode) }
@@ -89,14 +106,26 @@ fun App(m: Model, fold: Pair<Int, Int>?, immersed: (Boolean) -> Unit) {
             BackHandler { page = "home"; m.problem = null }
             AddScreen(m.busy, m.problem, onScan = {
                 scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("The code is on the PC, under \u201cPair a device\u201d").setBeepEnabled(false).setOrientationLocked(false))
-            }, onType = m::pairByHand) { page = "home"; m.problem = null }
+            }, onPaste = m::pairByClipboard, onType = m::pairByHand) { page = "home"; m.problem = null }
         }
-        else -> HomeScreen(m.pcs, m.tailscale, onOpen = m::open, onRemove = m::remove, onAdd = { page = "add" }, onSettings = { page = "settings" }, onTailscale = { tailscale(ctx) })
+        else -> HomeScreen(
+            m.pcs, m.tailscale, m.notice,
+            onTerminal = { pc -> unlock("Open a terminal on ${pc.name}") { m.terminal(pc) } },
+            onScreen = { pc -> unlock("Open ${pc.name}'s screen") { m.open(pc) } },
+            onRemove = m::remove, onAdd = { m.notice = null; page = "add" }, onSettings = { page = "settings" }, onTailscale = { tailscale(ctx) },
+            onSteam = { steam(ctx) }, onCopy = m::copyOut, onNoticed = { m.notice = null },
+        )
     }
 }
 
 private fun tailscale(ctx: Context) {
     val i = ctx.packageManager.getLaunchIntentForPackage("com.tailscale.ipn") ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://tailscale.com/download/android"))
+    runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** Steam's own app for playing a PC's games on a phone. Opens it, or where to get it. */
+private fun steam(ctx: Context) {
+    val i = ctx.packageManager.getLaunchIntentForPackage("com.valvesoftware.steamlink") ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://store.steampowered.com/remoteplay"))
     runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
@@ -134,37 +163,86 @@ fun Ask(title: String, text: String, yes: String, no: () -> Unit, done: () -> Un
 )
 
 @Composable
-fun HomeScreen(pcs: List<Pc>, tailscale: Boolean, onOpen: (Pc) -> Unit, onRemove: (Pc) -> Unit, onAdd: () -> Unit, onSettings: () -> Unit, onTailscale: () -> Unit) {
+fun HomeScreen(
+    pcs: List<Pc>, tailscale: Boolean, notice: String?, onTerminal: (Pc) -> Unit, onScreen: (Pc) -> Unit, onRemove: (Pc) -> Unit, onAdd: () -> Unit,
+    onSettings: () -> Unit, onTailscale: () -> Unit, onSteam: () -> Unit, onCopy: (String) -> Unit, onNoticed: () -> Unit,
+) {
     var out by remember { mutableStateOf<Pc?>(null) }
+    var games by remember { mutableStateOf<Pc?>(null) }
     Page("Phosphor Receiver", null, end = { Press(Icon.GEAR, "Settings", onSettings) }) {
+        notice?.let { Card(Modifier.clickable(onClick = onNoticed)) { Text(it, color = Modern.green, fontSize = 15.sp) } }
         if (!tailscale) Card {
             Text("Tailscale is off on this phone", color = Modern.amber, fontWeight = FontWeight.SemiBold)
-            Text("Your PCs are reached through it.", color = Modern.label, fontSize = 14.sp)
+            Text("Your PCs are reached through it. Android runs one VPN at a time: if another VPN app is on, it has switched Tailscale off.", color = Modern.label, fontSize = 14.sp)
             OutlinedButton(onTailscale, shape = RoundedCornerShape(12.dp)) { Text("Open Tailscale", color = Modern.text) }
         }
         pcs.forEach { pc ->
-            Card(Modifier.clickable { onOpen(pc) }) {
+            var menu by remember(pc.key) { mutableStateOf(false) }
+            Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Draw(Icon.PC, Modern.green, 30.dp)
                     Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                         Text(pc.name, color = Modern.text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                        Text(pc.host, color = Modern.dim, fontSize = 13.sp)
+                        Text(pc.term?.let { "${it.user} at ${pc.host}" } ?: pc.host, color = Modern.dim, fontSize = 13.sp)
                     }
-                    Press(Icon.CLOSE, "Remove ${pc.name}") { out = pc }
+                    Box {
+                        Press(Icon.MORE, "More for ${pc.name}") { menu = true }
+                        DropdownMenu(menu, { menu = false }, containerColor = Modern.face) {
+                            DropdownMenuItem({ Text("Games with Steam Link\u2026", color = Modern.text) }, { menu = false; games = pc })
+                            DropdownMenuItem({ Text("Remove", color = Modern.amber) }, { menu = false; out = pc })
+                        }
+                    }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Go(Icon.TERMINAL, "Terminal", pc.term != null, Modifier.weight(1f)) { onTerminal(pc) }
+                    Go(Icon.PC, "Screen", true, Modifier.weight(1f)) { onScreen(pc) }
+                }
+                if (pc.term == null) Text("Paired without a terminal. To get one, pair again: on the PC, \u201cPair a device\u201d with the terminal switched on.", color = Modern.dim, fontSize = 12.sp)
             }
         }
         if (pcs.isEmpty()) Card {
-            Text("See and control your PC from here", color = Modern.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text("1. On the PC, install Phosphor Remote and switch sharing on.\n2. Put Tailscale on both, with the same account.\n3. Press \u201cPair a device\u201d there, and \u201cAdd a PC\u201d here.", color = Modern.label, fontSize = 15.sp, lineHeight = 23.sp)
+            Text("A terminal on your PC, and its screen, from here", color = Modern.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "1. On the PC, install Phosphor Remote and press \u201cSet up\u201d. It gets Tailscale, the terminal and the firewall ready. Without a desktop: phosphor-remote setup\n" +
+                    "2. On this phone, Tailscale, signed in to the same account.\n" +
+                    "3. On the PC, \u201cPair a device\u201d (or: phosphor-remote pair). Here, \u201cAdd a PC\u201d.",
+                color = Modern.label, fontSize = 15.sp, lineHeight = 23.sp,
+            )
         }
         Green(if (pcs.isEmpty()) "Add a PC" else "Add another PC", f = onAdd)
     }
-    out?.let { pc -> Ask("Remove ${pc.name}?", "You need a new code to add it again. To keep this phone out for good, also remove it in Phosphor Remote on the PC.", "Remove", { out = null }) { onRemove(pc); out = null } }
+    out?.let { pc -> Ask("Remove ${pc.name}?", "You need a new code to add it again. To keep this phone out for good, also remove it in Phosphor Remote on the PC: that takes its key for the terminal out there.", "Remove", { out = null }) { onRemove(pc); out = null } }
+    games?.let { pc ->
+        AlertDialog(
+            onDismissRequest = { games = null }, containerColor = Modern.face, titleContentColor = Modern.text, textContentColor = Modern.label,
+            title = { Text("Games with Steam Link") },
+            text = {
+                Text(
+                    "For games, Steam's own Steam Link app is better than a picture of the desktop: it brings the controller and the sound along. With Tailscale on, it also works away from home.\n\n" +
+                        "1. On the PC, Steam runs. In Phosphor Remote there, \u201cGames with Steam Link\u201d opens the firewall for it.\n" +
+                        "2. Here, in Steam Link, choose the PC. If it isn't listed, pick \u201cOther Computer\u201d and type the number it shows into Steam on the PC. You can do that from here, through the PC's screen.\n\n" +
+                        "The PC on Tailscale: ${pc.host}",
+                    fontSize = 15.sp,
+                )
+            },
+            confirmButton = { TextButton({ games = null; onSteam() }) { Text("Open Steam Link", color = Modern.green) } },
+            dismissButton = { TextButton({ onCopy(pc.host) }) { Text("Copy the address", color = Modern.label) } },
+        )
+    }
+}
+
+/** One of the two things a PC is for. */
+@Composable
+private fun Go(i: Icon, t: String, enabled: Boolean, modifier: Modifier, f: () -> Unit) = Button(
+    f, modifier, enabled = enabled, shape = RoundedCornerShape(12.dp),
+    colors = ButtonDefaults.buttonColors(containerColor = Modern.deep, contentColor = Color.White, disabledContainerColor = Modern.input, disabledContentColor = Modern.disabled),
+) {
+    Draw(i, if (enabled) Color.White else Modern.disabled, 20.dp)
+    Text(t, Modifier.padding(start = 8.dp), fontSize = 15.sp)
 }
 
 @Composable
-fun AddScreen(busy: Boolean, problem: String?, onScan: () -> Unit, onType: (String, String) -> Unit, onBack: () -> Unit) {
+fun AddScreen(busy: Boolean, problem: String?, onScan: () -> Unit, onPaste: () -> Unit, onType: (String, String) -> Unit, onBack: () -> Unit) {
     var address by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     Page("Add a PC", onBack) {
@@ -177,6 +255,11 @@ fun AddScreen(busy: Boolean, problem: String?, onScan: () -> Unit, onType: (Stri
             }
         }
         Card {
+            Text("No camera on it, or the PC is far away", color = Modern.text, fontWeight = FontWeight.Medium)
+            Text("In a terminal on the PC, phosphor-remote pair prints a link. Copy it, then:", color = Modern.label, fontSize = 14.sp)
+            OutlinedButton(onPaste, enabled = !busy, shape = RoundedCornerShape(12.dp)) { Text("Paste a link", color = Modern.text) }
+        }
+        Card {
             Text("Or type it", color = Modern.text, fontWeight = FontWeight.Medium)
             OutlinedTextField(address, { address = it }, label = { Text("Address") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
@@ -185,7 +268,7 @@ fun AddScreen(busy: Boolean, problem: String?, onScan: () -> Unit, onType: (Stri
                 textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, color = Modern.text))
             Green("Pair", !busy) { onType(address, code) }
         }
-        Text("Only add a PC that's yours, or whose owner asked you to.", color = Modern.dim, fontSize = 13.sp)
+        Text("Only add a PC that's yours, or whose owner asked you to. A paired phone can open a terminal there.", color = Modern.dim, fontSize = 13.sp)
     }
 }
 
@@ -217,8 +300,31 @@ fun SettingsScreen(p: Prefs, words: String?, loadWords: () -> Unit, change: (Pre
             Choice("Vibrate", "A short tick when a button is pressed.", p.buzz) { change(p.copy(buzz = it)) }
         }
         Card {
+            Text("Terminal", color = Modern.green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Column {
+                Text("Letters: ${p.font}", color = Modern.text, fontSize = 16.sp)
+                Slider(p.font.toFloat(), { change(p.copy(font = it.roundToInt())) }, valueRange = 8f..28f, colors = SliderDefaults.colors(thumbColor = Modern.green, activeTrackColor = Modern.green, inactiveTrackColor = Modern.edge))
+                Text("Two fingers on the terminal do the same.", color = Modern.dim, fontSize = 13.sp)
+            }
+            Choice("Scroll back with a finger in tmux", "Switches on tmux's mouse mode for the session the terminal opens. Off: tmux stays as you set it up.", p.tmuxMouse) { change(p.copy(tmuxMouse = it)) }
+            OutlinedTextField(p.tmux, { v -> change(p.copy(tmux = v.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '-' }.take(32))) },
+                label = { Text("tmux session it opens or comes back to") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None))
+        }
+        Card {
             Text("Privacy", color = Modern.green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Choice("Block screenshots", "Also hides the PC's screen from screen recording on this phone.", p.secret) { change(p.copy(secret = it)) }
+            Column {
+                Text("Ask for this phone's unlock before a PC is opened", color = Modern.text, fontSize = 16.sp)
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((label, v) in listOf("Every time" to 0, "After 5 minutes" to 5, "Never" to -1)) {
+                        val on = if (v == 5) p.lock > 0 else p.lock == v
+                        OutlinedButton({ change(p.copy(lock = v)) }, shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = if (on) Modern.deep else Color.Transparent)) { Text(label, color = if (on) Color.White else Modern.label, fontSize = 13.sp) }
+                    }
+                }
+                Text("Your fingerprint, face or PIN, as for unlocking the phone. A phone without a screen lock isn't asked: set one, because whoever holds this phone holds your PC's terminal.", color = Modern.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            Choice("Block screenshots", "Also hides the PC's screen and terminal from screen recording on this phone.", p.secret) { change(p.copy(secret = it)) }
             Choice("Also on my home network", "For a PC that isn't on Tailscale. It has to allow that too.", p.lan) { if (it) lan = true else change(p.copy(lan = false)) }
         }
         Card {
@@ -229,7 +335,7 @@ fun SettingsScreen(p: Prefs, words: String?, loadWords: () -> Unit, change: (Pre
         }
         Card {
             Text("About", color = Modern.green, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text("Free software, GPL-3.0-or-later. No account, no telemetry. It talks to the PCs you pair it with, and to nothing else.", color = Modern.label, fontSize = 14.sp)
+            Text("Free software, GPL-3.0-or-later. No account with us, no telemetry. It talks to the PCs you pair it with, and to nothing else.", color = Modern.label, fontSize = 14.sp)
             fun open(u: String) { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton({ open(HOME_PAGE) }) { Text("Source and updates", color = Modern.green) }

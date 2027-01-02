@@ -8,4 +8,8 @@ GitHub then runs the tests, builds and signs the APK, and publishes it with chec
 
 ## The key
 
-Every release is signed with the key that Phosphor Link and Phosphor U use, so Android accepts updates. If it's lost, everybody has to uninstall and pair again. GitHub has it as four encrypted secrets of this repository: `PHOSPHOR_KEYSTORE_B64`, `PHOSPHOR_KEYSTORE_PASSWORD`, `PHOSPHOR_KEY_ALIAS`, `PHOSPHOR_KEY_PASSWORD`. `scripts/set-signing-key.sh` puts them there from the key file on your PC. Without them a release stops instead of going out unsigned.
+Every release is signed with Phosphor Receiver's own key, so Android accepts updates. It is not the key of Phosphor Link and Phosphor U: Receiver was given one of its own when 0.1.0 went out (this page said otherwise until 0.2.0). If it's lost, everybody has to uninstall and pair again, so it is kept in two places, and its password in a password manager.
+
+GitHub has it as four encrypted secrets of this repository: `PHOSPHOR_KEYSTORE_B64`, `PHOSPHOR_KEYSTORE_PASSWORD`, `PHOSPHOR_KEY_ALIAS`, `PHOSPHOR_KEY_PASSWORD`. `scripts/set-signing-key.sh /path/to/the-key.jks` puts them there from the key file on your PC. Without them a release stops instead of going out unsigned.
+
+`scripts/tag-release.sh` refuses to tag when git would sign the tag with a guessed name: left to itself git signs as ACCOUNT@COMPUTER, and a tag is public for good.

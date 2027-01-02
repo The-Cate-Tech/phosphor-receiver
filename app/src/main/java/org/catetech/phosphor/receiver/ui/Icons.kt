@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** The app's own line drawings, on a grid of 24. */
-enum class Icon { BACK, KEYBOARD, COPY, PASTE, SCREENS, LOCK, CLOSE, MORE, UP, DOWN, ZOOM, PC, GEAR }
+enum class Icon { BACK, KEYBOARD, COPY, PASTE, SCREENS, LOCK, CLOSE, MORE, UP, DOWN, ZOOM, PC, GEAR, TERMINAL }
 
 @Composable
 fun Draw(icon: Icon, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) = Canvas(modifier.size(size)) { draw(icon, color) }
@@ -54,6 +54,7 @@ private fun DrawScope.draw(i: Icon, c: Color) {
         Icon.DOWN -> line(5.5f, 9f, 12f, 15.5f, 18.5f, 9f)
         Icon.ZOOM -> { drawCircle(c, 6f * u, Offset(10.5f * u, 10.5f * u), style = s); line(15f, 15f, 20f, 20f); line(8f, 10.5f, 13f, 10.5f) }
         Icon.PC -> { box(3f, 4.5f, 18f, 12f); line(12f, 16.5f, 12f, 20f); line(8f, 20f, 16f, 20f) }
+        Icon.TERMINAL -> { box(2.5f, 4.5f, 19f, 15f); line(6.5f, 9f, 10f, 12f, 6.5f, 15f); line(12.5f, 15f, 17f, 15f) }
         Icon.GEAR -> { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f); dot(9f, 7f, 2.2f); dot(15f, 12f, 2.2f); dot(7f, 17f, 2.2f) }
     }
 }

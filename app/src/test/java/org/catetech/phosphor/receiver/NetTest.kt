@@ -58,13 +58,13 @@ class NetTest {
         assertEquals(PairLink("100.101.102.103", 8769, Fp(k), "0123456789ABCDEF", "Büro + Co"), l)
         assertEquals("fd7a:115c:a1e0::1", PairLink.read("phosphor+remote://pair?v=1&a=fd7a%3A115c%3Aa1e0%3A%3A1&p=1&k=$k&c=0123456789ABCDEF")!!.address)
         for (bad in listOf("", "https://example.org", "phosphor+remote://pair?v=2", "phosphor+remote://pair?v=1&a=evil.example&p=8769&k=$k&c=0123456789ABCDEF",
-            "phosphor+remote://pair?v=1&a=100.64.0.1&p=0&k=$k&c=0123456789ABCDEF", "phosphor+remote://pair?v=1&a=100.64.0.1&p=1&k=zz&c=0123456789ABCDEF", "phosphor+remote://pair?v=1&a=%zz"))
+            "phosphor+remote://pair?v=1&a=100.64.0.0&p=0&k=$k&c=0123456789ABCDEF", "phosphor+remote://pair?v=1&a=100.64.0.0&p=1&k=zz&c=0123456789ABCDEF", "phosphor+remote://pair?v=1&a=%zz"))
             assertNull(bad, PairLink.read(bad))
     }
 
     @Test fun only_tailscale_unless_asked() {
         fun ip(s: String) = InetAddress.getByName(s)
-        for (a in listOf("100.64.0.1", "100.127.255.254", "fd7a:115c:a1e0::5")) assertTrue(a, Tailnet.allowed(ip(a), false))
+        for (a in listOf("100.64.0.0", "100.127.255.255", "100.101.102.103", "fd7a:115c:a1e0::5")) assertTrue(a, Tailnet.allowed(ip(a), false))
         for (a in listOf("100.63.0.1", "100.128.0.1", "192.168.1.2", "8.8.8.8", "fd00::1", "127.0.0.1")) assertFalse(a, Tailnet.allowed(ip(a), false))
         assertTrue(Tailnet.allowed(ip("192.168.1.2"), true) && Tailnet.allowed(ip("fd00::1"), true))
         assertFalse(Tailnet.allowed(ip("8.8.8.8"), true) || Tailnet.allowed(ip("2001:db8::1"), true))
@@ -77,6 +77,15 @@ class NetTest {
         assertEquals(Msg.Screens(listOf(org.catetech.phosphor.receiver.net.Screen(1600, 900)), 0), Wire.parse("""{"t":"screens","list":[{"w":1600,"h":900}],"current":0}""".toByteArray()))
         assertEquals(Msg.State(Now.LOCKED, ""), Wire.parse("""{"t":"state","now":"locked","text":""}""".toByteArray()))
         assertEquals(Msg.Other, Wire.parse("""{"t":"sound","hz":48000}""".toByteArray()))
+        // Remote 0.1.0 answers a pairing with the proof alone; 0.2.0 with more, and later ones with more still.
+        assertEquals(Msg.Paired("ab"), Wire.parse("""{"t":"paired","proof":"ab"}""".toByteArray()))
+        val answer = Wire.parse("""{"t":"paired","proof":"ab","name":"desktop","term":{"user":"alex","port":22,"keys":["ssh-ed25519 AAAA"],"tmux":true,"later":1},"more":2}""".toByteArray()) as Msg.Paired
+        assertEquals(org.catetech.phosphor.receiver.data.TermInfo("alex", 22, listOf("ssh-ed25519 AAAA"), true), answer.term)
+        assertEquals("The terminal wasn't offered.", (Wire.parse("""{"t":"paired","proof":"ab","term_no":"The terminal wasn't offered."}""".toByteArray()) as Msg.Paired).termNo)
+        // What this app sends when pairing: Remote 0.1.0 ignores the key it doesn't know about.
+        assertEquals("""{"t":"hello","v":1,"name":"Fold","codecs":["vp8"],"max":[1920,1920],"quality":"balanced","proof":"ab","ssh":"ecdsa-sha2-nistp256 AAAA"}""",
+            String(Wire.pack(Msg.Hello(1, "Fold", listOf(Codec.VP8), listOf(1920, 1920), Quality.BALANCED, "ab", "ecdsa-sha2-nistp256 AAAA")).drop(5).toByteArray()))
+        assertEquals("a b", org.catetech.phosphor.receiver.net.plain(" a\n\u202eb "))
         assertThrows(IOException::class.java) { Wire.parse("{".toByteArray()) }
         assertThrows(IOException::class.java) { Wire.read(DataInputStream(byteArrayOf(0x7f, 0, 0, 0, 1).inputStream())) }
         val p = Wire.read(DataInputStream(Wire.pack(Msg.Button(MouseButton.RIGHT, true)).inputStream()))
@@ -86,16 +95,19 @@ class NetTest {
 
     /** Against the real Rust host: scripts/test-with-pc.sh starts it and sets the variable. */
     @Test fun with_a_real_phosphor_remote() {
-        val text = System.getenv("PHOSPHOR_REMOTE_LINK")
-        assumeTrue("no PC to test with", text != null)
-        val l = PairLink.read(text!!)
-        assertNotNull(l); l!!
-        Connection.alsoAllowed = InetAddress.getByName(l.address)
+        val l = pretendPc()
+        assumeTrue("no PC to test with", l != null)
+        l!!
+        Tailnet.alsoAllowed = InetAddress.getByName(l.address)
         val me = memoryIdentity()
         fun pair(id: Identity, code: String, key: Fp?) = Connection.pair(id, "JVM", l.address, l.port, false, code, key)
         assertTrue(assertThrows(Trouble::class.java) { pair(me, "0".repeat(16), l.key) }.message!!.contains("code"))
         assertTrue(assertThrows(Trouble::class.java) { pair(me, l.code, Fp("00".repeat(32))) }.message!!.contains("another key"))
-        assertEquals(l.key, pair(me, l.code, null))
+        val first = pair(me, l.code, null)
+        assertEquals(l.key, first.pc)
+        // Phosphor Remote 0.1.0 doesn't say its name yet; the link's name is used for it.
+        if (OLD_PC) assertNull(first.name) else assertEquals("the PC says what it's called", "Pretend PC", first.name)
+        assertNull("nobody asked for a terminal", first.term)
         assertThrows(Trouble::class.java) { pair(memoryIdentity(), l.code, l.key) }
 
         val said = Collections.synchronizedList(mutableListOf<Msg>())
@@ -146,6 +158,17 @@ class NetTest {
     }
 
     companion object {
+        /** The PC to test with is Phosphor Remote 0.1.0: scripts/test-with-pc.sh says how. */
+        val OLD_PC = System.getenv("PHOSPHOR_REMOTE_IS") == "0.1.0"
+
+        /** The pretend PC's newest pairing link: a code works once, and it prints the next one
+         *  ("link ...") whenever a device was paired. Nothing when no test PC is running. */
+        fun pretendPc(): PairLink? {
+            val first = System.getenv("PHOSPHOR_REMOTE_LINK") ?: return null
+            val newest = runCatching { File(System.getenv("PHOSPHOR_REMOTE_LOG")).readLines().lastOrNull { it.startsWith("link ") }?.removePrefix("link ") }.getOrNull()
+            return PairLink.read(newest ?: first)
+        }
+
         /** A throwaway key, made with the JDK's own tool. Phones make theirs in the Keystore. */
         fun memoryIdentity(): Identity {
             val f = File.createTempFile("receiver", ".p12").also { it.delete() }

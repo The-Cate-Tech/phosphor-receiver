@@ -14,10 +14,14 @@ GitHub's build log for that tag shows how this APK was made from it.
 
 | Part | Licence | Text |
 |---|---|---|
-| AndroidX (Activity, Lifecycle, Core, Window) and Jetpack Compose with Material 3 (Google) | Apache-2.0 | Apache-2.0.txt |
+| AndroidX (Activity, Lifecycle, Core, Window, Biometric, Fragment) and Jetpack Compose with Material 3 (Google) | Apache-2.0 | Apache-2.0.txt |
 | Kotlin standard library, kotlinx.coroutines, kotlinx.serialization (JetBrains) | Apache-2.0 | Apache-2.0.txt |
 | ZXing core 3.5.3 (ZXing authors) | Apache-2.0, with its NOTICE | Apache-2.0.txt, ZXing-NOTICE.txt |
 | zxing-android-embedded 4.3.0 (JourneyApps) | Apache-2.0 | Apache-2.0.txt |
+| JSch 2.28.10, the terminal's SSH connection (Atsuhiko Yamanaka, JCraft, Inc.; Matthias Wiedemann and contributors) | BSD-3-Clause | JSch-LICENSE.txt |
+| JZlib, inside JSch (ymnk, JCraft, Inc.) | BSD-3-Clause | JZlib-LICENSE.txt |
+| jBCrypt, inside JSch (Damien Miller) | ISC | jBCrypt-LICENSE.txt |
+| Terminal emulation and drawing: from Termux (its terminal-emulator and terminal-view libraries at v0.118.3, which come from Jack Palevich's Terminal Emulator for Android), as source with two small changes | Apache-2.0, as Termux's own licence file names these two libraries in a repository that is otherwise GPLv3 only; nothing of the rest is used | Apache-2.0.txt, COPYING.txt |
 | The letters in the icon: outlines from Inter (The Inter Project Authors) | OFL-1.1; outlines in a drawing carry no conditions | |
 
 All of them allow being part of a GPL-3.0 app.
